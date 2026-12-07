@@ -560,7 +560,7 @@ exclusive actuator ownership, operation identities and watchdogs. Controllers
 exchange typed commands and telemetry without synchronous register requests.
 The website is served by `operator_web`, which communicates through ROS.
 
-A missing gateway heartbeat stops actuation after 0.5 seconds. The lease survives a brief stall and expires after 3 seconds; closing the socket or taking over releases it immediately. RC
+A missing gateway heartbeat has a 10-second grace period, after which actuation stops and the control lease expires. Closing the socket or taking over still stops actuation immediately. RC
 permission, a control lease and held drive input are required; there is no separate
 browser arming latch. Drive commands expire after 0.25 seconds.
 If servo commands stop arriving for 250 ms, the driver releases torque. During an automatic positioning or probe action, the same controller can resume with a fresh response to a new driver challenge within 750 ms of its last renewal, while permission and feedback are still live. An expired action requires a new request.

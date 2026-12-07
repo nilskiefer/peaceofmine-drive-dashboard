@@ -59,7 +59,12 @@ class OperatorTransportTest(unittest.TestCase):
             self.assertTrue(permissions[-1])
             # Simulate a web process dying: do not send a clean disconnect.
             bridge._shutting_down=True
-            spin(3.2)  # Allow the three-second browser heartbeat lease to expire.
+            lease = control._lease
+            spin(3.2)  # The old permission and lease timeouts must not fire.
+            self.assertEqual(control._lease, lease)
+            self.assertTrue(permissions[-1])
+            self.assertEqual(twists[-1], 0)  # Manual drive input still expires.
+            spin(7.1)  # The ten-second browser heartbeat grace now expires.
             self.assertIsNone(control._lease)
             self.assertEqual(probe_commands[-1]['action'], 'stop')
             self.assertFalse(permissions[-1])

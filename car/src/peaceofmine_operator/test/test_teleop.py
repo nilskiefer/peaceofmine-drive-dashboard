@@ -639,6 +639,36 @@ class TeleopTest(unittest.TestCase):
         sample()
         self.assertFalse(self.node.snapshot()['drive']['publishing'])
 
+    def test_browser_heartbeat_grace_keeps_permission_and_lease_for_ten_seconds(self):
+        self.arm()
+        self.node._client_seen[self.owner] = 100.
+        for elapsed in (.6, 3.2, 9.9, 10.):
+            with self.subTest(elapsed=elapsed):
+                self.now.return_value = 100. + elapsed
+                self.node._drive_watchdog()
+                self.assertIs(self.node._lease, self.owner)
+                self.assertTrue(self.node._armed)
+        self.now.return_value = 110.001
+        self.node._drive_watchdog()
+        self.assertIsNone(self.node._lease)
+        self.assertFalse(self.node._armed)
+
+    def test_browser_heartbeat_renews_the_ten_second_grace_period(self):
+        self.owner = 'heartbeat-client'
+        self.arm()
+        self.node._client_seen[self.owner] = 100.
+        self.now.return_value = 109.
+        self.node._transport_command(String(data=json.dumps(dict(
+            client_id=self.owner, event='heartbeat', stamp=gateway_module.time.time(), payload={}))))
+        self.now.return_value = 118.9
+        self.node._drive_watchdog()
+        self.assertEqual(self.node._lease, self.owner)
+        self.assertTrue(self.node._armed)
+        self.now.return_value = 119.001
+        self.node._drive_watchdog()
+        self.assertIsNone(self.node._lease)
+        self.assertFalse(self.node._armed)
+
     def test_browser_timeout_disarm_and_disconnect_stop(self):
         for stop in ('timeout', 'disarm', 'disconnect'):
             with self.subTest(stop=stop):

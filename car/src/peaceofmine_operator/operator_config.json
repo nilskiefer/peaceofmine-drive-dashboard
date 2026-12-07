@@ -11,12 +11,12 @@
     "travel_ticks": 6216
   },
   "metal_detector": {
-    "baseline_adc": 125.72030400000001,
-    "full_response_adc": 125.97000000000001,
+    "baseline_adc": 125.88896100000001,
+    "full_response_adc": 126.48,
     "reference_voltage": 5.0
   },
   "schema_version": 1,
-  "revision": 140,
+  "revision": 150,
   "section_revisions": {
     "arm": 104,
     "adc": 33,
@@ -24,14 +24,15 @@
     "cameras": 30,
     "probe_direction": 10,
     "inspection": 17,
-    "metal_detector": 92,
+    "metal_detector": 142,
     "probe_stroke": 103,
     "probe_guidance": 32,
     "probe_contact": 102,
     "probe": 75,
-    "probe_scan": 78,
-    "probe_alignment": 82,
-    "drive_speed": 140
+    "probe_scan": 145,
+    "probe_alignment": 150,
+    "drive_speed": 143,
+    "arm_pid": 146
   },
   "adc": {
     "config": {
@@ -174,17 +175,23 @@
     "zero_counts": -1255504.2519607844
   },
   "probe_scan": {
-    "point_count": 5,
+    "point_count": 7,
     "spacing_deg": 10.0
   },
   "probe_alignment": {
-    "offset_deg": 40.0
+    "offset_deg": 20.0
   },
   "drive_speed": {
-    "mode": "closed_loop",
+    "mode": "open_loop",
     "kp": 20.0,
     "ki": 30.0,
     "max_speed_mps": 0.1,
     "max_output_percent": 90.0
+  },
+  "arm_pid": {
+    "servo_id": 1,
+    "p": 40,
+    "i": 1,
+    "d": 0
   }
 }

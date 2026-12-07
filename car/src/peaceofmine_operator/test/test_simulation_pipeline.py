@@ -46,6 +46,12 @@ class SimulationPipelineTest(unittest.TestCase):
             self.assertTrue(fixture.arm.sweeping,fixture.arm.reason)
             bridge._shutting_down=True
             fixture.spin(.9)
+            self.assertIsNotNone(control._lease)
+            self.assertIsNotNone(fixture.driver.runtime.active)
+            self.assertTrue(fixture.arm.sweeping, fixture.arm.reason)
+            # Advance the last heartbeat past ten seconds without slowing the plant.
+            control._client_seen[control._lease] -= 10.
+            fixture.spin(.2)
             self.assertIsNone(control._lease)
             self.assertIsNone(fixture.driver.runtime.active)
             self.assertFalse(fixture.arm.sweeping)

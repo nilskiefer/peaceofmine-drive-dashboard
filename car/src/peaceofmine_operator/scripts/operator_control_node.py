@@ -39,6 +39,9 @@ SWEEP_SPEED_MAX_DEG_S = 180.0
 # twist_consumer watchdog open or fight other cmd_vel publishers.
 STOP_TAIL_S = 0.5
 
+# Missing browser heartbeats share one grace period for permission and ownership.
+BROWSER_HEARTBEAT_TIMEOUT_S = 10.0
+
 
 class OperatorControl(Node):
     def __init__(self, **kwargs) -> None:
@@ -709,7 +712,7 @@ class OperatorControl(Node):
         # control lease, never a second dashboard arming latch.
         was_armed = self._armed
         seen = self._client_seen.get(self._lease)
-        owner_live = self._lease is not None and (seen is None or time.monotonic()-seen <= .5)
+        owner_live = self._lease is not None and (seen is None or time.monotonic()-seen <= BROWSER_HEARTBEAT_TIMEOUT_S)
         self._armed = bool(safety['servo_allowed'] and owner_live and not self._shutting_down)
         if was_armed and not self._armed:
             self._disable_actuation_locked()
@@ -926,7 +929,7 @@ class OperatorControl(Node):
         with self._lock:
             now = time.monotonic()
             for client, seen in list(self._client_seen.items()):
-                if now - seen > 3.:
+                if now - seen > BROWSER_HEARTBEAT_TIMEOUT_S:
                     self.release(client)
                     self._client_seen.pop(client, None)
             safety = self._enforce_safety_locked()
