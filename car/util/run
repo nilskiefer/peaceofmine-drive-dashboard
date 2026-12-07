@@ -3,13 +3,24 @@
 # Create and start (run) a container.
 #
 # The container will be privileged and share the host network.
+# Optional command: util/run [docker options] -- command [arguments...]
 #
 # Author: Kaj Munhoz Arfvidsson
 
 . "$(dirname "$0")/config.sh"
 
 CMD="docker run"
-ARGS="$@"
+ARGS=""
+
+# Keep the container command separate so quoted arguments survive intact.
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--" ]; then
+        shift
+        break
+    fi
+    append ARGS "$1"
+    shift
+done
 
 operator_dashboard_host_ip() {
     if is_darwin; then
@@ -101,4 +112,4 @@ append ARGS \
     "$IMAGE_TAG"
 
 # Debug command with DEBUG=1
-call $CMD $ARGS
+call $CMD $ARGS "$@"

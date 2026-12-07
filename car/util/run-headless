@@ -1,0 +1,13 @@
+#! /bin/sh
+# Start the hardware operator detached; it keeps running after SSH disconnects.
+# Usage (from car/): util/run-headless [ROS launch arguments...]
+# Enter with util/exec; view logs with docker logs -f <container-name>.
+# Stop with docker stop <container-name>. Uses the same name as util/run.
+
+set -e
+
+. "$(dirname "$0")/config.sh"
+
+exec "$(dirname "$0")/run" --detach --name "$CONTAINER_NAME" -- \
+    bash -c 'source install/setup.bash && exec ros2 launch peaceofmine_operator operator.launch.xml is_sim:=false "$@"' \
+    operator-headless "$@"
