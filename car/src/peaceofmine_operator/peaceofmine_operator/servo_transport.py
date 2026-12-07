@@ -34,6 +34,10 @@ class ArbotiX:
         if not self.port.setBaudRate(115200):
             raise RuntimeError('Cannot open ArbotiX serial port')
         try:
+            # The SDK retries nonblocking reads in a tight loop. Let Linux wait
+            # for data briefly without extending the SDK's packet deadline.
+            self.port.ser.timeout = .001
+            self.port.getCurrentTime = lambda: time.monotonic() * 1000
             # One process owns this gateway. FTDI's Linux default buffers each
             # short reply for 16 ms, starving the ROS callbacks during a series
             # of reads/writes and occasionally exceeding the SDK reply timeout.
@@ -69,20 +73,26 @@ class ArbotiX:
         return int.from_bytes(self.read_block(ident, address, size), 'little')
 
     def read_block(self, ident, address, length):
-        values, result, error = self.packet.readTxRx(self.port, ident, address, length)
-        # A lost/corrupt reply or gateway read failure can clear on the next
-        # request. Retry this register read once, without replaying motion.
-        if result in (-3001, -3002) or (result == 0 and error == 32 and len(values) < length):
-            self.read_retries = getattr(self, 'read_retries', 0) + 1
-            values, result, error = self.packet.readTxRx(self.port, ident, address, length)
-        if result != 0 or error or len(values) != length:
-            source = 'servo alarm' if result == 0 and error and len(values) == length else 'bus/transport'
-            message = (f'Servo telemetry read failed: id={ident}, register={address}, length={length}, '
-                       f'communication={result}, device={error}, received={len(values)}, source={source}')
-            if source == 'servo alarm' and ident != 253:
-                raise ServoAlarm(ident, address, error, values, message)
-            raise RuntimeError(message)
-        return bytes(values)
+        # readTxRx can include the checksum in a short packet's returned data.
+        # Use the SDK's checked status packet and slice only its parameters.
+        request = [0, 0, ident, 4, 2, address, length, 0]  # Protocol 1.0 READ
+        for attempt in range(2):
+            reply, result, error = self.packet.txRxPacket(self.port, request)
+            values = bytes(reply[5:-1]) if result == 0 else b''
+            if result == 0 and len(values) == length:
+                if not error:
+                    return values
+                break
+            # Retry a missing or malformed read once. Never replay a write.
+            if attempt or not (result in (-3001, -3002) or (result == 0 and error in (0, 32))):
+                break
+            self.read_retries += 1
+        source = 'servo alarm' if result == 0 and error and len(values) == length else 'bus/transport'
+        message = (f'Servo telemetry read failed: id={ident}, register={address}, length={length}, '
+                   f'communication={result}, device={error}, received={len(values)}, source={source}')
+        if source == 'servo alarm' and ident != 253:
+            raise ServoAlarm(ident, address, error, values, message)
+        raise RuntimeError(message)
 
     def write(self, ident, address, value, size=2):
         call = self.packet.write1ByteTxRx if size == 1 else self.packet.write2ByteTxRx

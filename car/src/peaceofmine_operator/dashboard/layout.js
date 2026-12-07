@@ -33,6 +33,7 @@
     panes.forEach(pane => { pane.hidden = pane.dataset.dockPane !== name; });
     window.dispatchEvent(new Event('resize')); // charts size themselves on show
   }
+  window.operatorSelectDockTab = selectTab;
   tabs.forEach((tab, i) => {
     tab.addEventListener('click', () => selectTab(tab.dataset.dockTab));
     tab.addEventListener('keydown', event => {
@@ -102,10 +103,9 @@
   document.addEventListener('close', () => hideTip(), true);
 
   /* ------------------------------------------------------- Mission stage ---
-   * Drive & search: forward camera large, probe camera small, detector chart.
-   * Probe (confirmed target, scan, or a probe cycle): probe camera large and
-   * probe load in the dock. Changes only on stage transitions, so a manual
-   * swap or tab choice stays until the mission moves on.
+   * Drive & search: forward camera large. Probe (confirmed target, scan,
+   * or a probe cycle): probe camera large when available. Reset the manual
+   * camera swap on stage transitions.
    */
   const stageEl = $('camera-stage');
   let stage = null;
@@ -149,10 +149,8 @@
   function tick() {
     const next = missionStage();
     if (next !== stage) {
-      const entering = stage !== null;
       stage = next;
       manualFocus = null;
-      if (entering) selectTab(stage === 'probe' ? 'probe' : stage === 'confirm' ? 'detector' : 'overview');
     }
     const off = preferences.cameras.auxiliary === 'off';
     stageEl.classList.toggle('single-camera', off);

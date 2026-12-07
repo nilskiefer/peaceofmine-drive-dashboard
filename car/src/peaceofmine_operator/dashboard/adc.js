@@ -524,7 +524,7 @@
       }
       const last = data.at(-1);
       const live = state.connected && cell?.connected && cell.fresh && !cell.busy
-        && zeroed && last && last.x >= -.5 && Number.isFinite(last.y);
+        && zeroed && last && last.x >= -PROBE_READOUT_MAX_AGE_S && Number.isFinite(last.y);
       const limit = Number.isFinite(saved.threshold_counts) && saved.threshold_counts > 0 ? saved.threshold_counts : null;
       const values = data.map(point => point.y).filter(Number.isFinite);
       if (limit !== null) values.push(limit);

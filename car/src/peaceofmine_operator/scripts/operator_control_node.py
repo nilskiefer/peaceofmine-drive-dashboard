@@ -433,14 +433,14 @@ class OperatorControl(Node):
                     self._apply_drive_locked(0., 0., False)
         self._emit_cmd_vel()
 
-    def _disable_actuation_locked(self):
+    def _disable_actuation_locked(self, inspection_reason=None):
         self._armed = False
         self._permission_pub.publish(Bool(data=False))
-        self._stop_motion_locked(stop_inspection=self._inspection.active)
+        self._stop_motion_locked(stop_inspection=self._inspection.active, inspection_reason=inspection_reason)
 
-    def _stop_motion_locked(self, stop_inspection=True, for_inspection=False):
+    def _stop_motion_locked(self, stop_inspection=True, for_inspection=False, inspection_reason=None):
         if stop_inspection:
-            self._inspection.stop()
+            self._inspection.stop(inspection_reason or 'Inspection stopped')
         self._calibrating = False
         self._rc_enabled_until = 0.
         self._deadman = False
@@ -464,8 +464,9 @@ class OperatorControl(Node):
                 self._marking = value
 
     def _pump_allowed(self, safety):
+        # PX4 accepts the MAVLink AUX4 pump command only in the ROS switch position.
         return bool(self._marking and self._lease is not None and self._armed and safety['servo_allowed']
-                    and (self._rc_safety.simulation or self._rc_safety.px4_armed() is True))
+                    and (self._rc_safety.simulation or (safety['allowed'] and self._rc_safety.px4_armed() is True)))
 
     def _publish_pump(self, percent):
         self._pump_output = percent
@@ -668,6 +669,8 @@ class OperatorControl(Node):
                 self._stop_pump(self._marking['idle_percent'])
             return
         if not self._pump_allowed(safety):
+            if safety.get('mode') == 'override' and safety['servo_allowed']:
+                return dict(type='error', message='Set the RC switch to ROS to use the marking pump.')
             reason = safety.get('servo_reason') or 'Marking requires an armed PX4 and a live RC transmitter.'
             return dict(type='error', message=reason)
         if not manual and self._calibrating:
@@ -715,13 +718,15 @@ class OperatorControl(Node):
         owner_live = self._lease is not None and (seen is None or time.monotonic()-seen <= BROWSER_HEARTBEAT_TIMEOUT_S)
         self._armed = bool(safety['servo_allowed'] and owner_live and not self._shutting_down)
         if was_armed and not self._armed:
-            self._disable_actuation_locked()
+            reason = safety.get('servo_reason') or 'RC or PX4 permission lost'
+            self._disable_actuation_locked('Dashboard heartbeat timed out' if not owner_live else reason)
         elif not safety['allowed']:
             self._rc_enabled_until = 0.
             self._deadman = False
             self._command = (0.0, 0.0)
         if (self._pump_active or self._pump_output) and not self._pump_allowed(safety):
-            self._stop_pump(0.)
+            reason = 'Mark cancelled: RC switched to Override.' if safety.get('mode') == 'override' else 'Mark cancelled.'
+            self._stop_pump(0., reason)
         return safety
 
     ## ROS callbacks ##
@@ -930,7 +935,7 @@ class OperatorControl(Node):
             now = time.monotonic()
             for client, seen in list(self._client_seen.items()):
                 if now - seen > BROWSER_HEARTBEAT_TIMEOUT_S:
-                    self.release(client)
+                    self.release(client, inspection_reason='Dashboard heartbeat timed out')
                     self._client_seen.pop(client, None)
             safety = self._enforce_safety_locked()
             self._permission_pub.publish(Bool(data=bool(self._armed and safety['servo_allowed'] and self._lease is not None)))
@@ -1059,13 +1064,13 @@ class OperatorControl(Node):
         with self._lock:
             self._connected_clients.add(ws)
 
-    def release(self, ws: str) -> None:
+    def release(self, ws: str, inspection_reason='Control dashboard disconnected') -> None:
         dropped = False
         with self._lock:
             self._connected_clients.discard(ws)
             if self._lease == ws:
                 dropped = True
-                self._disable_actuation_locked()
+                self._disable_actuation_locked(inspection_reason)
                 self._lease = None
                 self._armed = False
                 self._deadman = False

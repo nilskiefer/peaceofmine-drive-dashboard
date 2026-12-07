@@ -131,13 +131,13 @@ class TeleopTest(unittest.TestCase):
         self.node._guidance_geometry['probe_radius_m'] = .5
         self.assertIn('radii', self.command('pump_mark')['message'])
 
-    def test_relative_mark_cancels_with_physical_rc_even_in_manual_override(self):
+    def test_relative_mark_cancels_on_physical_stick_input_in_ros_mode(self):
         from test_rc_safety import rc, state
         self.prepare_mark()
         self.node._pose_at = self.node._odometry_at = 0.
         self.node._rc_safety.simulation = False
         self.node._state_cb(state())
-        self.node._rc_cb(rc(pwm=1000))  # Manual RC still permits servos, not ROS driving.
+        self.node._rc_cb(rc(pwm=1000))
         self.node._inspection.confirmed_angle = 30.
         with patch.object(self.node, '_inspection_execute') as execute, patch.object(self.node._mark_pub, 'publish') as mark:
             self.assertIsNone(self.command('pump_mark'))
@@ -652,6 +652,22 @@ class TeleopTest(unittest.TestCase):
         self.node._drive_watchdog()
         self.assertIsNone(self.node._lease)
         self.assertFalse(self.node._armed)
+
+    def test_interrupted_manual_scan_reports_the_permission_loss(self):
+        for reason in ('Dashboard heartbeat timed out', 'Control dashboard disconnected'):
+            with self.subTest(reason=reason):
+                self.now.return_value = 100.
+                self.arm()
+                self.node._client_seen[self.owner] = 100.
+                self.node._inspection.probe(-10., 10., 80., full_range=True)
+                if reason == 'Dashboard heartbeat timed out':
+                    self.now.return_value = 110.001
+                    self.node._drive_watchdog()
+                else:
+                    self.node.release(self.owner)
+                self.assertEqual(self.node._inspection.phase, 'STOPPED')
+                self.assertEqual(self.node._inspection.message, reason)
+                self.assertIsNone(self.node._lease)
 
     def test_browser_heartbeat_renews_the_ten_second_grace_period(self):
         self.owner = 'heartbeat-client'

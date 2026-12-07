@@ -844,7 +844,10 @@ function operationBlock(allowManualTarget = false) {
   if (state.inspection?.active) return 'A scan is running. Stop it first.';
   if (state.probe.cycle_active) return 'Probe cycle is running. Stop probe to cancel.';
   if (!allowManualTarget && (state.probe.active || state.probe.holding)) return 'Stop probe before starting another action.';
-  if (state.pump_active || state.drive.pump_active) return 'Wait for the marking pump to stop.';
+  if (state.pump_active || state.drive.pump_active) {
+    const mode = state.marking?.mode;
+    return mode === 'aiming' || mode === 'settling' ? 'Wait for marking to finish.' : 'Wait for the marking pump to stop.';
+  }
   return '';
 }
 
@@ -869,6 +872,7 @@ function pumpAuthorityBlock() {
   if (!state.marking?.settings) return 'Waiting for marking settings from the car.';
   if (!state.safety?.servo_allowed) return state.safety?.servo_reason || 'Waiting for RC and PX4 arming state.';
   if (state.safety.mode !== 'simulation' && state.drive.px4_armed !== true) return 'Arm PX4 to operate the pump.';
+  if (state.safety.mode === 'override') return 'Set the RC switch to ROS to use the marking pump.';
   return '';
 }
 
@@ -1067,6 +1071,7 @@ function startInspection(action) {
   }
   stopInput();
   send(command);
+  window.operatorSelectDockTab?.(action === 'confirm' ? 'detector' : 'probe');
 }
 
 function returningProbePoint(inspection, probe) {
@@ -1932,6 +1937,11 @@ function clearHeldInput() {
   activeSliders.clear();
 }
 
+function setSearchSweepEnabled(enabled) {
+  send({type: 'sweep_enabled', enabled});
+  if (enabled) window.operatorSelectDockTab?.('overview');
+}
+
 $('take-control').onclick = () => send({type: 'take_control'});
 $('stop-controls').onclick = () => { stopInput(); send({type: 'estop'}); pendingPumpMark = null; showNotice('Stop requested. Take control again to resume.'); };
 $('probe-zero-contact').onclick = () => send({type: 'probe_zero_contact'});
@@ -1953,7 +1963,7 @@ if ($('detector-align-probe')) $('detector-align-probe').onclick = alignProbeToP
 if ($('start-probing')) $('start-probing').onclick = startProbeCycle;
 if ($('mode-probe-btn')) $('mode-probe-btn').onclick = () => startInspection('probe_scan');
 if ($('mode-manual-probe-btn')) $('mode-manual-probe-btn').onclick = () => startInspection('manual_probe_scan');
-if ($('mode-sweep-btn')) $('mode-sweep-btn').onclick = () => send({type: 'sweep_enabled', enabled: !state.detector.sweep_enabled});
+if ($('mode-sweep-btn')) $('mode-sweep-btn').onclick = () => setSearchSweepEnabled(!state.detector.sweep_enabled);
 if ($('mode-align-btn')) $('mode-align-btn').onclick = () => startInspection('confirm');
 $('inspection-stop').onclick = () => send({type: 'inspection', action: 'stop'});
 if ($('mode-mark-btn')) $('mode-mark-btn').onclick = triggerPumpMark;
@@ -2165,7 +2175,7 @@ document.addEventListener('keydown', event => {
   if (blocked) { showNotice(blocked); return; }
   if (state.detector.sweep_enabled) return;
   keyboardSweep = true;
-  send({type: 'sweep_enabled', enabled: true});
+  setSearchSweepEnabled(true);
 });
 
 document.addEventListener('keyup', event => {
@@ -2458,6 +2468,7 @@ function scrollTimeChart(chart, now, phase = 0) {
 let pressureSource = null, pressureReceivedAt = 0;
 let manualProbeChart = null;
 let manualProbeDepthSource = null, manualProbeDepthStamp = null, manualProbeDepthAt = 0;
+const PROBE_READOUT_MAX_AGE_S = 1;
 
 function drawManualProbeHistory(frameTime = performance.now(), animate = false) {
   const canvas = $('manual-probe-history');
@@ -2520,7 +2531,7 @@ function drawManualProbeHistory(frameTime = performance.now(), animate = false) 
   axis.min = signal.bounds?.min;
   axis.max = signal.bounds?.max;
   const last = depths.at(-1);
-  const depthLive = last && last.x >= -.5 && Number.isFinite(last.y);
+  const depthLive = last && last.x >= -PROBE_READOUT_MAX_AGE_S && Number.isFinite(last.y);
   setText($('manual-probe-contact-value'), Number.isFinite(signal.value) ? `${signal.value.toFixed(unit === 'counts' ? 0 : 4)} ${unit}` : '—');
   setText($('manual-probe-depth-value'), depthLive ? `${last.y.toFixed(1)} mm` : '—');
   const depthStatus = depthLive ? '' : 'Depth unavailable.';

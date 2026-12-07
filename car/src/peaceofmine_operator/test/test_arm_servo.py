@@ -4,6 +4,11 @@ from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
 
+def status_reply(ident, values, error=0):
+    body = [ident, len(values) + 2, error, *values]
+    return [255, 255, *body, ~sum(body) & 255], 0, error
+
+
 class Bus(ArbotiX):
     def __init__(self):
         self._motion_id = self._sweep_profile = None
@@ -431,15 +436,16 @@ class ArmServoTest(unittest.TestCase):
 class ArbotiXStartupTest(unittest.TestCase):
     def test_waits_for_bootloader_without_reopening_port(self):
         port, packet = Mock(), Mock()
-        packet.readTxRx.side_effect = [([], -1, 0), ([44], 0, 0), ([1], 0, 0)]
+        packet.txRxPacket.side_effect = [(None, -1, 0), status_reply(253, [44]), status_reply(253, [1])]
         packet.write1ByteTxRx.return_value = (0, 0)
         sdk = SimpleNamespace(PortHandler=Mock(return_value=port), PacketHandler=Mock(return_value=packet))
         with patch.dict('sys.modules', dynamixel_sdk=sdk), patch('peaceofmine_operator.servo_transport.time.sleep'):
             bus = ArbotiX('/dev/fake')
         sdk.PortHandler.assert_called_once_with('/dev/fake')
-        self.assertEqual(packet.readTxRx.call_count, 3)
+        self.assertEqual(packet.txRxPacket.call_count, 3)
         self.assertTrue(port.ser.exclusive)
         port.ser.set_low_latency_mode.assert_called_once_with(True)
+        self.assertEqual(port.ser.timeout, .001)
         packet.write1ByteTxRx.assert_not_called()
         bus.close()
 
@@ -450,13 +456,13 @@ class ArbotiXStartupTest(unittest.TestCase):
         with patch.dict('sys.modules', dynamixel_sdk=sdk):
             with self.assertRaisesRegex(RuntimeError, 'low-latency'):
                 ArbotiX('/dev/fake')
-        packet.readTxRx.assert_not_called()
+        packet.txRxPacket.assert_not_called()
         packet.write1ByteTxRx.assert_not_called()
         port.closePort.assert_called_once()
 
     def test_legacy_firmware_is_rejected_without_motion(self):
         port, packet = Mock(), Mock()
-        packet.readTxRx.side_effect = [([44], 0, 0), ([0], 0, 0)]
+        packet.txRxPacket.side_effect = [status_reply(253, [44]), status_reply(253, [0])]
         sdk = SimpleNamespace(PortHandler=Mock(return_value=port), PacketHandler=Mock(return_value=packet))
         with patch.dict('sys.modules', dynamixel_sdk=sdk):
             with self.assertRaisesRegex(RuntimeError, 'safe_arm firmware'):
@@ -469,10 +475,11 @@ class ArbotiXReadTest(unittest.TestCase):
     def setUp(self):
         self.bus = ArbotiX.__new__(ArbotiX)
         self.bus.port, self.bus.packet = Mock(), Mock()
+        self.bus.read_retries = 0
 
     def test_sweep_rejection_preserves_firmware_fault_before_cleanup(self):
         self.bus.packet.write1ByteTxRx.return_value = (0, 8)
-        self.bus.packet.readTxRx.return_value = ([7], 0, 0)
+        self.bus.packet.txRxPacket.return_value = status_reply(253, [7])
         with self.assertRaisesRegex(RuntimeError, 'register=94.*firmware_fault=7'):
             self.bus.write(253, 94, 1, 1)
         self.bus.packet.write1ByteTxRx.assert_called_once()
@@ -480,20 +487,21 @@ class ArbotiXReadTest(unittest.TestCase):
     def test_error_only_reply_is_rejected_before_decoding(self):
         for size in (1, 2):
             for data in ([], [220]):
-                self.bus.packet.readTxRx.return_value = (data, 0, 32)
+                self.bus.packet.txRxPacket.return_value = status_reply(0, data, error=32)
                 with self.assertRaisesRegex(RuntimeError, 'device=32'):
                     self.bus.read(0, 0, size)
         self.bus.packet.read1ByteTxRx.assert_not_called()
         self.bus.packet.read2ByteTxRx.assert_not_called()
 
     def test_short_reply_and_timeout_are_rejected(self):
-        for reply in (([], 0, 0), ([54], 0, 0), ([], -3001, 0)):
-            self.bus.packet.readTxRx.return_value = reply
+        for reply in (status_reply(1, []), status_reply(1, [54]), (None, -3001, 0)):
+            self.bus.packet.txRxPacket.return_value = reply
             with self.assertRaises(RuntimeError):
                 self.bus.read(1, 0)
 
     def test_scan_can_continue_after_absent_id(self):
-        self.bus.packet.readTxRx.side_effect = [([], 0, 32), ([], 0, 32), ([54, 1], 0, 0), ([54, 1], 0, 0)]
+        self.bus.packet.txRxPacket.side_effect = [status_reply(0, [], error=32)] * 2 + [
+            status_reply(1, [54, 1]), status_reply(2, [54, 1])]
         found = []
         for ident in range(3):
             try:
@@ -504,25 +512,25 @@ class ArbotiXReadTest(unittest.TestCase):
         self.assertEqual(found, [1, 2])
 
     def test_one_transient_read_failure_retries_without_writes(self):
-        self.bus.packet.readTxRx.side_effect = [([], 0, 32), ([54, 1], 0, 0)]
+        self.bus.packet.txRxPacket.side_effect = [status_reply(1, [54]), status_reply(1, [54, 1])]
         self.assertEqual(self.bus.read(1, 0), 310)
         self.assertEqual(self.bus.read_retries, 1)
-        self.assertEqual(self.bus.packet.readTxRx.call_count, 2)
+        self.assertEqual(self.bus.packet.txRxPacket.call_count, 2)
         self.bus.packet.write1ByteTxRx.assert_not_called()
         self.bus.packet.write2ByteTxRx.assert_not_called()
 
     def test_persistent_read_failure_is_not_retried_forever(self):
-        self.bus.packet.readTxRx.return_value = ([], 0, 32)
+        self.bus.packet.txRxPacket.return_value = status_reply(1, [], error=32)
         with self.assertRaisesRegex(RuntimeError, 'register=36.*device=32'):
             self.bus.read(1, 36)
-        self.assertEqual(self.bus.packet.readTxRx.call_count, 2)
+        self.assertEqual(self.bus.packet.txRxPacket.call_count, 2)
 
     def test_complete_servo_alarm_reply_is_never_retried_as_a_bus_fault(self):
-        self.bus.packet.readTxRx.return_value = ([1, 0], 0, 32)
+        self.bus.packet.txRxPacket.return_value = status_reply(1, [1, 0], error=32)
         with self.assertRaisesRegex(ServoAlarm, 'source=servo alarm.*overload') as caught:
             self.bus.read(1, 24)
         self.assertEqual(caught.exception.data, bytes([1, 0]))
-        self.assertEqual(self.bus.packet.readTxRx.call_count, 1)
+        self.assertEqual(self.bus.packet.txRxPacket.call_count, 1)
 
     def test_sdk_error_packet_without_parameters(self):
         try:

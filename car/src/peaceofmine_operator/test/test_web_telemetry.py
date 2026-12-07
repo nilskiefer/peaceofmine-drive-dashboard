@@ -80,9 +80,13 @@ class BridgeTest(unittest.TestCase):
                 raise AssertionError('Fast telemetry copied graph history')
         original = self.bridge._detector['detector']['sensor']['history']
         self.bridge._detector['detector']['sensor']['history'] = NoCopy(original)
+        self.bridge._actuators['probe'] = dict(probe=dict(loadcell=dict(fresh=True, samples=NoCopy([1]))))
+        self.bridge._actuator_times['probe'] = self.now
         state = self.bridge.snapshot(include_history=False)
         self.assertNotIn('history', state['detector']['sensor'])
         self.assertNotIn('control_owner', state)
+        self.assertEqual(state['probe']['loadcell'], dict(fresh=True))
+        self.assertEqual(self.bridge._actuators['probe']['probe']['loadcell']['samples'], [1])
         self.assertEqual(self.bridge._detector['detector']['sensor']['history'],original)
 
     def test_history_packet_keeps_every_raw_sample_and_reports_its_age(self):
@@ -95,19 +99,26 @@ class BridgeTest(unittest.TestCase):
 
     def test_probe_plot_has_one_copy_only_on_history_ticks(self):
         samples=[dict(x=-.1,load=2.,current=3.,depth_mm=14.5)]
+        live_cell = dict(session=7, fresh=True, raw_counts=-1500)
+        cell = dict(**live_cell, samples=[dict(x=-.1, raw_counts=-1500, filtered_counts=-1490)])
         self.bridge._actuators={'probe':dict(connected=True,probe=dict(
-            ready=True,history_time_s=1234567890.,contact_samples=samples,pressure_samples=[dict(x=-.1,y=2.)]))}
+            ready=True,history_time_s=1234567890.,contact_samples=samples,pressure_samples=[dict(x=-.1,y=2.)], loadcell=cell))}
         self.bridge._actuator_times={'probe':self.now-.05}
         full=self.bridge.snapshot(True)
+        fast=self.bridge.snapshot(False)
         self.assertEqual(full['probe']['contact_samples'],samples)
         self.assertEqual(full['probe']['history_time_s'],1234567890.)
+        self.assertEqual(full['probe']['loadcell'],cell)
         self.assertNotIn('pressure_samples',full['probe'])
         self.assertAlmostEqual(full['probe']['history_age_s'],.05)
-        for state in (full,self.bridge.snapshot(False)):
+        for state in (full,fast):
             self.assertNotIn('contact_samples',state['actuators']['probe']['probe'])
             self.assertNotIn('contact_samples',state['arm_servo']['probe'])
-        self.assertNotIn('contact_samples',self.bridge.snapshot(False)['probe'])
-        self.assertNotIn('history_time_s', self.bridge.snapshot(False)['probe'])
+            self.assertEqual(state['actuators']['probe']['probe']['loadcell'], live_cell)
+            self.assertEqual(state['arm_servo']['probe']['loadcell'], live_cell)
+        self.assertNotIn('contact_samples',fast['probe'])
+        self.assertNotIn('history_time_s',fast['probe'])
+        self.assertEqual(fast['probe']['loadcell'], live_cell)
         self.assertEqual(self.bridge._actuators['probe']['probe']['contact_samples'],samples)
         self.now+=1
         self.bridge._state_at=self.now

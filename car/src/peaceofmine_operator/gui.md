@@ -40,8 +40,8 @@ The field recorder reads the Pi GPIO UART at `/dev/ttyAMA0`, 115200 baud. Set `g
 
 All clients read the same mission entries and recent trail (up to 900 points). The recorder uses `field.sqlite3` beside the resolved operator config, or `field-simulation.sqlite3` in simulation. The standard container mounts this directory from the host. Override `field_log_path` to choose another persistent location. Clearing the mission log removes its recorded events and map marks. The driven trail remains.
 
-In **Setup → Marking**, the owner can hold the manual test in either RC drive
-mode with PX4 armed. ROS commands the pump on **AUX4 / misc0 / CH5**.
+Timed marks and the **Setup → Marking** manual test require the RC switch in
+the ROS position and PX4 armed. ROS commands the pump on **AUX4 / misc0 / CH5**.
 This car uses duty mask 32 and channel 6 parameter endpoints 0 and 4096.
 The idle setting defaults to 0%. In direct RC mode the transmitter selects the
 physical output. Setup displays the command percentage sent by ROS.

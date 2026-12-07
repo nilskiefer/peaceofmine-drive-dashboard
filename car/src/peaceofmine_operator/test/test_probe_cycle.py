@@ -637,19 +637,33 @@ class OperatorControlProbeTest(unittest.TestCase):
             self.assertIn('percent', self.ctrl.handle_command('client1', {**start, 'percent': invalid})['message'])
         self.ctrl._pump_pub.publish.assert_not_called()
 
-    def test_manual_test_in_rc_override_with_px4_disarmed(self):
+    def test_marking_requires_ros_switch_position_and_px4_armed(self):
         self.ctrl._rc_safety.simulation = False
+        self.ctrl._client_seen = {}
+        self.ctrl._enforce_safety_locked = OperatorControl._enforce_safety_locked.__get__(self.ctrl)
+        override = dict(mode='override', allowed=False, servo_allowed=True)
+        ros = dict(mode='ros', allowed=True, servo_allowed=True)
+        manual = dict(type='pump_manual', action='start', percent=32.)
+        self.ctrl._rc_safety.px4_armed.return_value = True
+        self.ctrl._rc_safety.snapshot.return_value = override
+        for request in (manual, dict(type='pump_mark')):
+            self.assertIn('Set the RC switch to ROS', self.ctrl.handle_command('client1', request)['message'])
+        self.assertFalse(self.ctrl._pump_active)
+        self.ctrl._pump_pub.publish.assert_not_called()
+
+        self.ctrl._rc_safety.snapshot.return_value = ros
         self.ctrl._rc_safety.px4_armed.return_value = False
-        safety = dict(allowed=False, servo_allowed=True)
-        self.ctrl._rc_safety.snapshot.return_value = safety
-        self.assertIsNotNone(self.ctrl.handle_command('client1', dict(type='pump_manual', action='start', percent=32.)))
+        self.assertIsNotNone(self.ctrl.handle_command('client1', manual))
         self.assertEqual(self.ctrl._pump_output, 0.)
         self.ctrl._rc_safety.px4_armed.return_value = True
-        self.assertIsNone(self.ctrl.handle_command('client1', dict(type='pump_manual', action='start', percent=32.)))
-        self.ctrl._pump_tick(time.monotonic(), safety)
+        self.assertIsNone(self.ctrl.handle_command('client1', manual))
+        self.ctrl._pump_tick(time.monotonic(), ros)
         self.assertEqual(self.ctrl._pump_output, 32.)
-        self.ctrl._pump_tick(time.monotonic(), dict(allowed=False, servo_allowed=False))
+        self.ctrl._rc_safety.snapshot.return_value = override
+        self.ctrl._enforce_safety_locked()
+        self.assertFalse(self.ctrl._pump_active)
         self.assertEqual(self.ctrl._pump_output, 0.)
+        self.assertTrue(self.ctrl._armed)
 
     def test_manual_release_and_timeout_never_log_or_restart(self):
         start = dict(type='pump_manual', action='start', percent=32.)
